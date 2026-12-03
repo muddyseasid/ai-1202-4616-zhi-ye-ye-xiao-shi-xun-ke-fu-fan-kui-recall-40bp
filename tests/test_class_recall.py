@@ -55,6 +55,17 @@ class TestNightCourseRecall(unittest.TestCase):
         res = self.svc.retrieve_ngt_candidates(parsed, items, vis, "")
         self.assertTrue(all(h.ngt_ips > 0.0 for h in res.ngt_hits))
 
+    def test_generic_term_only_hits_flagged_low_relevance(self) -> None:
+        """仅命中“实训/晚班/考证”等通用词的课被标记为低相关，含工种词的课不被标记。"""
+        items = self.cat.list_ngt_items()
+        parsed = self.lex.parse_ngt_request("电工晚班实操 考证", "2026-12-02T10:00:00Z")
+        vis = self.rest.evaluate_ngt_items(items, "2026-12-02T10:00:00Z", None)
+        res = self.svc.retrieve_ngt_candidates(parsed, items, vis, "")
+        flags = {h.course_id: h.ngt_low_rel for h in res.ngt_hits}
+        self.assertTrue(flags["NGT-1605"])
+        self.assertFalse(flags["NGT-1601"])
+        self.assertFalse(flags["NGT-1602"])
+
     def test_zero_result_or_relaxation_trace(self) -> None:
         """TRAP-45: 域外零结果查询返回明确状态码并留存放宽/过滤追踪记录。"""
         items = self.cat.list_ngt_items()

@@ -12,6 +12,7 @@ class NightCourseRecallHit:
     ngt_matched: Tuple[str, ...]
     ngt_ch_note: str
     ngt_tier: int = 0
+    ngt_low_rel: bool = False
 
     def serialize_ngt_hit(self) -> Dict[str, Any]:
         return {
@@ -23,6 +24,7 @@ class NightCourseRecallHit:
             "matched_terms": list(self.ngt_matched),
             "channel_note": self.ngt_ch_note,
             "relaxation_tier": self.ngt_tier,
+            "generic_only_match": self.ngt_low_rel,
         }
 
 

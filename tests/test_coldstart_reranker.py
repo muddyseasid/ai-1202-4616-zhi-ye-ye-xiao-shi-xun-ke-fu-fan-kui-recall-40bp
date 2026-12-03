@@ -41,13 +41,120 @@ class TestNightCourseRanker(unittest.TestCase):
         bundle = self.tel.resolve_ngt_bundle(items, "2026-12-02T10:00:00Z")
         return self.svc.rank_ngt_candidates(rec, items, bundle, limit, "subj-01", "layer_primary", "2026-12-02T10:00:00Z")
 
+    def _rank_at(self, at: str, limit: int = 5):
+        items = self.cat.list_ngt_items()
+        parsed = self.lex.parse_ngt_request("电工晚班实操 考证", at)
+        vis = self.rest.evaluate_ngt_items(items, at, None)
+        rec = self.recall.retrieve_ngt_candidates(parsed, items, vis, "")
+        bundle = self.tel.resolve_ngt_bundle(items, at)
+        plan = self.svc.rank_ngt_candidates(rec, items, bundle, limit, "subj-01", "layer_primary", at)
+        return {e.course_id: e for e in plan.ngt_entries}
+
     def test_quota_and_diversity_allocation(self) -> None:
         """TRAP-24: 重排产出归一化概率与清晰决策理由。"""
         plan = self._run_rank(limit=5)
         self.assertGreaterEqual(len(plan.ngt_entries), 1)
-        prob_sum = sum(e.ngt_prob for e in plan.ngt_entries)
+        prob_sum = sum(e.ngt_prob for e in plan.ngt_entries if e.ngt_prob > 0.0)
         self.assertAlmostEqual(prob_sum, 1.0, places=4)
         self.assertTrue(all(bool(e.ngt_dec_reason) for e in plan.ngt_entries))
+
+    def test_low_relevance_does_not_take_quota_or_change_probs(self) -> None:
+        """仅沾通用词的低相关课不占配额，也不改变正常课推荐概率。"""
+        plan = self._run_rank(limit=5)
+        low = [e for e in plan.ngt_entries if e.ngt_dec_reason == "NGT_GENERIC_TERM_ONLY"]
+        normal = [e for e in plan.ngt_entries if e.ngt_dec_reason != "NGT_GENERIC_TERM_ONLY"]
+        self.assertTrue(low)
+        for e in low:
+            self.assertEqual(e.ngt_prob, 0.0)
+        self.assertAlmostEqual(sum(e.ngt_prob for e in normal), 1.0, places=4)
+        self.assertEqual(sum(plan.ngt_quotas.values()), len(normal))
+        self.assertNotIn("NGT-1605", {e.course_id for e in normal})
+
+    def test_last_slot_prefers_stable_practice_class(self) -> None:
+        """探索位只剩一个时优先退选表现更稳的实训课，新班不再多露一次。"""
+        items = self.cat.list_ngt_items()
+        parsed = self.lex.parse_ngt_request("电工晚班实操 考证", "2026-12-02T10:00:00Z")
+        vis = self.rest.evaluate_ngt_items(items, "2026-12-02T10:00:00Z", None)
+        rec = self.recall.retrieve_ngt_candidates(parsed, items, vis, "")
+        bundle = self.tel.resolve_ngt_bundle(items, "2026-12-02T10:00:00Z")
+        plan = self.svc.rank_ngt_candidates(rec, items, bundle, 2, "subj-01", "layer_primary", "2026-12-02T10:00:00Z")
+        picked = [e.course_id for e in plan.ngt_entries]
+        self.assertIn("NGT-1601", picked)
+        self.assertEqual(plan.ngt_entries[-1].ngt_dec_reason, "NGT_LAST_SLOT_STABLE")
+
+    def test_small_sample_new_class_keeps_coldstart_even_with_high_dropoff(self) -> None:
+        """只有小样本的新班仍可争取冷启保底，不能因退选率高就出局。"""
+        self.tel.ingest_ngt_point(
+            {
+                "course_id": "NGT-1603",
+                "value": 0.9,
+                "unit": "ratio",
+                "schema_ver": "v2",
+                "sampled_at": "2026-12-02T09:00:00Z",
+                "ingested_at": "2026-12-02T09:01:00Z",
+            },
+            "2026-12-02T09:02:00Z",
+        )
+        plan = self._run_rank(limit=5)
+        entry = next(e for e in plan.ngt_entries if e.course_id == "NGT-1603")
+        self.assertEqual(entry.ngt_sample_n, 1)
+        self.assertTrue(entry.ngt_cold_protected)
+        self.assertEqual(entry.ngt_dec_reason, "NGT_COLDSTART_QUOTA")
+
+    def test_sufficient_sample_over_stoploss_withdraws_coldstart(self) -> None:
+        """样本足够且超过止损线的新班削减冷启保底。"""
+        for ngt_hour in ("09:00", "09:20"):
+            self.tel.ingest_ngt_point(
+                {
+                    "course_id": "NGT-1603",
+                    "value": 0.92,
+                    "unit": "ratio",
+                    "schema_ver": "v2",
+                    "sampled_at": f"2026-12-02T{ngt_hour}:00Z",
+                    "ingested_at": f"2026-12-02T{ngt_hour}:01Z",
+                },
+                f"2026-12-02T{ngt_hour}:02Z",
+            )
+        plan = self._run_rank(limit=5)
+        entry = next(e for e in plan.ngt_entries if e.course_id == "NGT-1603")
+        self.assertEqual(entry.ngt_sample_n, 2)
+        self.assertFalse(entry.ngt_cold_protected)
+        self.assertEqual(entry.ngt_dec_reason, "NGT_COLDSTART_WITHHELD_STOPLOSS")
+
+    def test_late_backfill_counts_toward_sample_and_withdraws_coldstart(self) -> None:
+        """迟到的退选记录补齐后，样本足够且超过止损线的新班削减冷启保底。"""
+        # 第一条在线读数：09:00 采样，09:01 到达，此时样本仅 1 条，仍享冷启保底。
+        self.tel.ingest_ngt_point(
+            {
+                "course_id": "NGT-1603",
+                "value": 0.9,
+                "unit": "ratio",
+                "schema_ver": "v2",
+                "sampled_at": "2026-12-02T09:00:00Z",
+                "ingested_at": "2026-12-02T09:01:00Z",
+            },
+            "2026-12-02T09:02:00Z",
+        )
+        early = self._rank_at("2026-12-02T09:30:00Z")["NGT-1603"]
+        self.assertEqual(early.ngt_sample_n, 1)
+        self.assertTrue(early.ngt_cold_protected)
+
+        # 迟到的退选记录：08:50 采样，09:40 才到达；10:00 评估时补齐为 2 条样本。
+        self.tel.ingest_ngt_point(
+            {
+                "course_id": "NGT-1603",
+                "value": 0.95,
+                "unit": "ratio",
+                "schema_ver": "v2",
+                "sampled_at": "2026-12-02T08:50:00Z",
+                "ingested_at": "2026-12-02T09:40:00Z",
+            },
+            "2026-12-02T09:41:00Z",
+        )
+        late = self._rank_at("2026-12-02T10:00:00Z")["NGT-1603"]
+        self.assertEqual(late.ngt_sample_n, 2)
+        self.assertFalse(late.ngt_cold_protected)
+        self.assertEqual(late.ngt_dec_reason, "NGT_COLDSTART_WITHHELD_STOPLOSS")
 
     def test_diversity_zone_cap_enforced(self) -> None:
         """TRAP-31: 多样性配额约束生效，返回结构中不出现重复主键。"""

@@ -5,7 +5,35 @@ from typing import Dict, List, Sequence, Tuple
 from nighttutor.curriculum_store.contracts import NightCourseCatalogItem
 from nighttutor.class_recall.contracts import NightCourseRecallHit, NightCourseRecallResult
 
-_NGT_DOC_TOK_RE = re.compile(r"[0-9a-zA-Z\u4e00-\u9fff]+")
+_NGT_DOC_TOK_RE = re.compile(r"[0-9a-zA-Z一-鿿]+")
+
+# 仅表达“课程形态/招生动作”而不携带工种语义的通用词及其构字。
+# 命中结果若只由这些词支撑，则属于低相关课：可以露出，但不进入配额竞争，
+# 也不参与正常课的概率归一化。
+_NGT_GENERIC_WORDS = {
+    "实训", "晚班", "早班", "周末", "小班", "新开课", "新开班", "考证", "证书",
+    "培训", "课程", "实操", "上课", "班", "课",
+}
+_NGT_GENERIC_CHARS = set("实训晚早班课考证实操培习学程小新开补级期次周末上下午中")
+
+
+def ngt_is_generic_term(ngt_term: str) -> bool:
+    """判断单个匹配词是否只由通用词/通用构字组成（不含工种或规格语义）。"""
+    ngt_t = ngt_term.strip().lower()
+    if not ngt_t:
+        return True
+    if ngt_t in _NGT_GENERIC_WORDS:
+        return True
+    if any(ch.isascii() and ch.isalnum() for ch in ngt_t):
+        return False
+    return all(ch in _NGT_GENERIC_CHARS for ch in ngt_t)
+
+
+def ngt_is_low_relevance(ngt_matched: Sequence[str]) -> bool:
+    """匹配词存在但全部为通用词时，判定为仅沾通用词的低相关命中。"""
+    if not ngt_matched:
+        return False
+    return all(ngt_is_generic_term(ngt_m) for ngt_m in ngt_matched)
 
 
 def ngt_doc_tokens(class_item: NightCourseCatalogItem) -> List[str]:
@@ -14,7 +42,7 @@ def ngt_doc_tokens(class_item: NightCourseCatalogItem) -> List[str]:
     ngt_base = _NGT_DOC_TOK_RE.findall(ngt_comb)
     ngt_pcs = list(ngt_base)
     for ngt_tk in ngt_base:
-        if any("\u4e00" <= ch <= "\u9fff" for ch in ngt_tk) and len(ngt_tk) >= 2:
+        if any("一" <= ch <= "鿿" for ch in ngt_tk) and len(ngt_tk) >= 2:
             for ngt_bi in range(len(ngt_tk) - 1):
                 ngt_pcs.append(ngt_tk[ngt_bi:ngt_bi + 2])
     return ngt_pcs
@@ -28,7 +56,7 @@ def ngt_query_subterms(ngt_terms: Sequence[str]) -> List[str]:
         if ngt_cl and ngt_cl not in ngt_seen:
             ngt_seen.add(ngt_cl)
             ngt_out.append(ngt_cl)
-        if any("\u4e00" <= ch <= "\u9fff" for ch in ngt_cl) and len(ngt_cl) >= 2:
+        if any("一" <= ch <= "鿿" for ch in ngt_cl) and len(ngt_cl) >= 2:
             for ngt_bi in range(len(ngt_cl) - 1):
                 ngt_bg = ngt_cl[ngt_bi:ngt_bi + 2]
                 if ngt_bg not in ngt_seen:
@@ -147,6 +175,7 @@ def _ngt_dual_pass(
                 ngt_matched=ngt_mmap.get(ngt_iid, ()),
                 ngt_ch_note=ngt_nmap.get(ngt_iid, "ngt_rrf"),
                 ngt_tier=ngt_tier,
+                ngt_low_rel=ngt_is_low_relevance(ngt_mmap.get(ngt_iid, ())),
             )
         )
     ngt_out.sort(key=lambda h: (-h.ngt_rrf, h.course_id))

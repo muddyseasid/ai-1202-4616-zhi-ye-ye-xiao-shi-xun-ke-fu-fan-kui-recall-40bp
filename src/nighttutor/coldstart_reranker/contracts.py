@@ -19,6 +19,8 @@ class NightCourseRankedEntry:
     ngt_qstart: int = -1
     ngt_qend: int = -1
     ngt_members: Tuple[str, ...] = field(default_factory=tuple)
+    ngt_sample_n: int = 0
+    ngt_cold_protected: bool = False
 
     def serialize_ngt_entry(self) -> Dict[str, Any]:
         ngt_out: Dict[str, Any] = {
@@ -32,7 +34,9 @@ class NightCourseRankedEntry:
                 "unit": "ratio",
                 "source": self.ngt_sig_src,
                 "fallback_reason": self.ngt_fb_reason,
+                "sample_count": self.ngt_sample_n,
             },
+            "coldstart_protected": self.ngt_cold_protected,
             "decision_reason": self.ngt_dec_reason,
             "ood_rejected": self.ngt_ood,
         }

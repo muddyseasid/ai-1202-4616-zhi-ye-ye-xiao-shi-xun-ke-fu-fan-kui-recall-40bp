@@ -68,8 +68,10 @@ def ngt_resolve_point_in_time_signals(
 ) -> Dict[str, NightCourseResolvedSignal]:
     ngt_latest: Dict[str, NightCourseTelemetryPoint] = {}
     ngt_late = set()
+    ngt_sample_n: Dict[str, int] = {}
     for ngt_obs in ngt_readings:
         if ngt_obs.ngt_sampled_at <= ngt_at and ngt_obs.ngt_arrived_at <= ngt_at:
+            ngt_sample_n[ngt_obs.course_id] = ngt_sample_n.get(ngt_obs.course_id, 0) + 1
             ngt_prev = ngt_latest.get(ngt_obs.course_id)
             if ngt_prev is None or (ngt_obs.ngt_sampled_at, ngt_obs.ngt_arrived_at) >= (ngt_prev.ngt_sampled_at, ngt_prev.ngt_arrived_at):
                 ngt_latest[ngt_obs.course_id] = ngt_obs
@@ -106,5 +108,6 @@ def ngt_resolve_point_in_time_signals(
             ngt_schema_ver=ngt_sv,
             ngt_fb_reason=ngt_fb,
             ngt_decay=ngt_dc,
+            ngt_sample_n=ngt_sample_n.get(ngt_iid, 0),
         )
     return ngt_res

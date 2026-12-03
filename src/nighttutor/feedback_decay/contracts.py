@@ -38,6 +38,7 @@ class NightCourseResolvedSignal:
     ngt_schema_ver: str
     ngt_fb_reason: str = ""
     ngt_decay: float = 1.0
+    ngt_sample_n: int = 0
 
     def serialize_ngt_signal(self) -> Dict[str, Any]:
         return {
@@ -49,6 +50,7 @@ class NightCourseResolvedSignal:
             "schema_ver": self.ngt_schema_ver,
             "fallback_reason": self.ngt_fb_reason,
             "decay_factor": round(self.ngt_decay, 6),
+            "sample_count": self.ngt_sample_n,
         }
 
 

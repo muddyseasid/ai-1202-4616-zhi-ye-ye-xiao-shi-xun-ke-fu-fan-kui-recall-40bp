@@ -13,8 +13,8 @@
 | M2 | 开课目录增量发布 | 隔离缺学时或教室的排课草稿，支持乐观锁发布与回滚。 | `src/nighttutor/curriculum_store/contracts.py`, `src/nighttutor/curriculum_store/term_editions.py`, `src/nighttutor/curriculum_store/service.py` | `tests/test_curriculum_store.py` |
 | M3 | 满班与停开拦截校验 | 按半开报名截止窗与停开通知硬过滤不可选实训课。 | `src/nighttutor/seat_cutoff_gate/contracts.py`, `src/nighttutor/seat_cutoff_gate/enroll_fence.py`, `src/nighttutor/seat_cutoff_gate/service.py` | `tests/test_seat_cutoff_gate.py` |
 | M4 | 工种与校区双路召回 | 在可报课程上融合工种倒排与通勤校区匹配并做 IPS 纠偏。 | `src/nighttutor/class_recall/contracts.py`, `src/nighttutor/class_recall/track_recall.py`, `src/nighttutor/class_recall/service.py` | `tests/test_class_recall.py` |
-| M5 | 退选负反馈指数衰减 | 按双时点接入退选与差评事件，计算半衰期降权并防未来穿越。 | `src/nighttutor/feedback_decay/contracts.py`, `src/nighttutor/feedback_decay/dropoff_model.py`, `src/nighttutor/feedback_decay/service.py` | `tests/test_feedback_decay.py` |
-| M6 | 冷启保护与降权重排 | 在实时降权高退选课的同时为新开课保留最大余额冷启配额。 | `src/nighttutor/coldstart_reranker/contracts.py`, `src/nighttutor/coldstart_reranker/explore_quota.py`, `src/nighttutor/coldstart_reranker/service.py` | `tests/test_coldstart_reranker.py` |
+| M5 | 退选负反馈指数衰减 | 按双时点接入退选与差评事件，计算半衰期降权并防未来穿越，同时累计有效样本数用于冷启判定。 | `src/nighttutor/feedback_decay/contracts.py`, `src/nighttutor/feedback_decay/dropoff_model.py`, `src/nighttutor/feedback_decay/service.py` | `tests/test_feedback_decay.py` |
+| M6 | 冷启保护与降权重排 | 在实时降权高退选课的同时为新开课保留最大余额冷启配额，并按样本量与止损线收紧保底。 | `src/nighttutor/coldstart_reranker/contracts.py`, `src/nighttutor/coldstart_reranker/explore_quota.py`, `src/nighttutor/coldstart_reranker/service.py` | `tests/test_coldstart_reranker.py` |
 | M7 | 课表回执与反馈追溯 | 签发绑定负反馈水位与开课世代的推荐回执并校验过期。 | `src/nighttutor/enrollment_receipt/contracts.py`, `src/nighttutor/enrollment_receipt/slate_audit.py`, `src/nighttutor/enrollment_receipt/service.py` | `tests/test_enrollment_receipt.py` |
 
 ## 深度陷阱登记表
@@ -24,6 +24,9 @@
 | TRAP-19 | 禁售与授权有效窗口严格按左闭右开 [start, end) 判定，起止边界不误放也不误杀 | `src/nighttutor/seat_cutoff_gate/enroll_fence.py` | `tests/test_seat_cutoff_gate.py::TestNightCourseRestriction::test_half_open_window_boundary` |
 | TRAP-23 | 目录发布与回滚校验预期世代号（乐观锁），冲突返回冲突异常，回滚时世代继续单调递增 | `src/nighttutor/curriculum_store/service.py` | `tests/test_curriculum_store.py::TestNightCourseCatalog::test_optimistic_lock_and_monotonic_restore` |
 | TRAP-24 | 重排阶段按区域份额与新品保底规则平衡排序，避免单一来源垄断前排曝光 | `src/nighttutor/coldstart_reranker/explore_quota.py` | `tests/test_coldstart_reranker.py::TestNightCourseRanker::test_quota_and_diversity_allocation` |
+| TRAP-55 | 探索位只剩一个时优先退选表现更稳的实训课，新班不再为判断偶然性多露一次而挤掉稳定课 | `src/nighttutor/coldstart_reranker/explore_quota.py` | `tests/test_coldstart_reranker.py::TestNightCourseRanker::test_last_slot_prefers_stable_practice_class` |
+| TRAP-56 | 迟到退选记录补齐后样本计数上升；样本足够且超过止损线的新班削减冷启保底，仅小样本新班仍可争取保底 | `src/nighttutor/feedback_decay/dropoff_model.py`, `src/nighttutor/coldstart_reranker/explore_quota.py` | `tests/test_coldstart_reranker.py::TestNightCourseRanker::test_late_backfill_counts_toward_sample_and_withdraws_coldstart` |
+| TRAP-57 | 仅沾通用词（实训/晚班/考证等）的低相关课不占配额、不参与概率归一化，推荐概率保持为 0 | `src/nighttutor/class_recall/track_recall.py`, `src/nighttutor/coldstart_reranker/explore_quota.py` | `tests/test_coldstart_reranker.py::TestNightCourseRanker::test_low_relevance_does_not_take_quota_or_change_probs` |
 | TRAP-26 | 回执与审计快照经临时文件刷盘后原子替换写入，服务重启后可完整回读状态 | `src/nighttutor/enrollment_receipt/slate_audit.py` | `tests/test_enrollment_receipt.py::TestNightCourseAudit::test_atomic_receipt_export_and_reload` |
 | TRAP-35 | 回执绑定词典/目录/限制/遥测四维世代摘要，任一上游变更后沿用旧回执立即拦截 | `src/nighttutor/enrollment_receipt/service.py` | `tests/test_enrollment_receipt.py::TestNightCourseAudit::test_stale_receipt_rejected_after_mutation` |
 | TRAP-42 | 结合词条倒排与代码编码双路召回并采用倒数秩融合（RRF）生成稳定候选集 | `src/nighttutor/class_recall/track_recall.py` | `tests/test_class_recall.py::TestNightCourseRecall::test_dual_channel_rrf_fusion` |
